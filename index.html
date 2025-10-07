@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NBA Player Similarity Search</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-50 text-gray-900">
+  <div class="max-w-6xl mx-auto px-4 py-8">
+    <header class="mb-6">
+      <h1 class="text-3xl font-bold">NBA Player Similarity Search</h1>
+      <p class="text-sm text-gray-600 mt-1">Cosine similarity on selected performance metrics. Load your own CSV to use real data.</p>
+    </header>
+
+    <section class="grid md:grid-cols-3 gap-6 mb-6">
+      <div class="space-y-4 md:col-span-2">
+        <div class="bg-white rounded-2xl shadow p-4">
+          <label class="block text-sm font-medium mb-1">Search Player</label>
+          <input id="playerInput" list="playerList" placeholder="Start typing a player name..."
+                 class="w-full rounded-xl border border-gray-300 px-3 py-2 focus:outline-none focus:ring focus:ring-blue-200">
+          <datalist id="playerList"></datalist>
+          <p id="playerMeta" class="text-xs text-gray-500 mt-1"></p>
+        </div>
+
+        <div class="bg-white rounded-2xl shadow p-4">
+          <div class="flex flex-wrap gap-4 items-end">
+            <div>
+              <label class="block text-sm font-medium mb-1">Season</label>
+              <select id="seasonSelect" class="rounded-xl border border-gray-300 px-3 py-2">
+                <option value="all">All</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-sm font-medium mb-1">Top K</label>
+              <input id="kInput" type="number" min="1" max="50" value="10"
+                     class="w-24 rounded-xl border border-gray-300 px-3 py-2">
+            </div>
+            <div class="flex items-center gap-2">
+              <input id="per36" type="checkbox" class="h-4 w-4">
+              <label for="per36" class="text-sm font-medium">Per-36 for counting stats</label>
+            </div>
+            <div class="flex items-center gap-2">
+              <input id="minMpgToggle" type="checkbox" class="h-4 w-4" checked>
+              <label for="minMpgToggle" class="text-sm font-medium">Filter by MPG ≥</label>
+              <input id="minMpg" type="number" value="12" min="0" max="48"
+                     class="w-20 rounded-xl border border-gray-300 px-2 py-1">
+            </div>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl shadow p-4">
+          <p class="text-sm font-medium mb-2">Metrics to Compare</p>
+          <div id="featureCheckboxes" class="grid grid-cols-2 md:grid-cols-3 gap-y-2 gap-x-4 text-sm"></div>
+          <p class="text-xs text-gray-500 mt-2">Tip: Mix volume (PTS/AST/REB) with efficiency (TS%) and control stats (TOV%). Avoid including strongly redundant metrics together unless you want that on purpose.</p>
+        </div>
+
+        <div>
+          <button id="runBtn" class="px-4 py-2 rounded-xl bg-blue-600 text-white shadow hover:bg-blue-700 transition">Find Similar Players</button>
+          <button id="resetBtn" class="ml-2 px-4 py-2 rounded-xl bg-gray-200 text-gray-800 shadow hover:bg-gray-300 transition">Reset</button>
+        </div>
+      </div>
+
+      <aside class="space-y-4">
+        <div class="bg-white rounded-2xl shadow p-4">
+          <h2 class="font-semibold mb-2">Load Data</h2>
+          <p class="text-sm text-gray-600 mb-3">Currently using <code>players_sample.csv</code>. Replace it with your dataset (same columns) or drag-and-drop a CSV below.</p>
+          <input id="fileInput" type="file" accept=".csv" class="block w-full text-sm">
+          <a href="players_sample.csv" class="text-blue-600 text-xs underline mt-2 inline-block">View sample CSV</a>
+          <details class="mt-3">
+            <summary class="text-sm font-medium cursor-pointer">Expected Columns</summary>
+            <ul class="list-disc ml-5 text-xs mt-1 space-y-0.5">
+              <li><code>player</code>, <code>season</code>, <code>team</code>, <code>gp</code>, <code>mpg</code></li>
+              <li>Counting: <code>pts</code>, <code>ast</code>, <code>reb</code>, <code>stl</code>, <code>blk</code>, <code>tov</code></li>
+              <li>Rates: <code>fg_pct</code>, <code>three_pct</code>, <code>ft_pct</code>, <code>ts_pct</code>, <code>usg_pct</code>, <code>tov_pct</code></li>
+            </ul>
+          </details>
+        </div>
+
+        <div class="bg-white rounded-2xl shadow p-4">
+          <h2 class="font-semibold mb-2">How it Works</h2>
+          <ol class="list-decimal ml-5 text-sm space-y-1">
+            <li>Select features.</li>
+            <li>Optionally convert counting stats to per-36 using MPG.</li>
+            <li>Z-score features across the filtered dataset.</li>
+            <li>Compute cosine similarity with your chosen player.</li>
+          </ol>
+        </div>
+      </aside>
+    </section>
+
+    <section id="resultsCard" class="bg-white rounded-2xl shadow p-4 hidden">
+      <div class="flex items-baseline justify-between mb-2">
+        <h2 class="text-xl font-semibold">Most Similar Players</h2>
+        <p id="activeFeatures" class="text-xs text-gray-500"></p>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="min-w-full text-sm">
+          <thead>
+            <tr class="bg-gray-100 text-left">
+              <th class="px-3 py-2">#</th>
+              <th class="px-3 py-2">Player</th>
+              <th class="px-3 py-2">Team</th>
+              <th class="px-3 py-2">Season</th>
+              <th class="px-3 py-2">Similarity</th>
+              <th class="px-3 py-2">Feature Z-Scores</th>
+            </tr>
+          </thead>
+          <tbody id="resultsBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer class="mt-10 text-xs text-gray-400">
+      Built with cosine similarity. Replace the sample CSV with your own export when you're ready.
+    </footer>
+  </div>
+
+  <script>
+    const DEFAULT_FEATURES = [
+      ["pts", "Points"],
+      ["ast", "Assists"],
+      ["reb", "Rebounds"],
+      ["stl", "Steals"],
+      ["blk", "Blocks"],
+      ["tov", "Turnovers"],
+      ["fg_pct", "FG%"],
+      ["three_pct", "3P%"],
+      ["ft_pct", "FT%"],
+      ["ts_pct", "TS%"],
+      ["usg_pct", "USG%"],
+      ["tov_pct", "TOV%"]
+    ];
+
+    let raw = [];
+    let table = [];
+    let seasons = new Set();
+
+    // Utilities
+    const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
+    const pretty = (x, n=3) => (isFinite(x) ? x.toFixed(n) : "—");
+
+    function parseCSV(text) {
+      // Simple CSV parser (assumes no embedded commas in field values)
+      const lines = text.trim().split(/\r?\n/);
+      const header = lines[0].split(",").map(s => s.trim());
+      return lines.slice(1).map(line => {
+        const vals = line.split(",").map(s => s.trim());
+        const obj = {};
+        header.forEach((h, i) => {
+          let v = vals[i];
+          if (v === undefined) v = "";
+          // Convert numeric fields
+          if (["gp","mpg","pts","ast","reb","stl","blk","tov","fg_pct","three_pct","ft_pct","ts_pct","usg_pct","tov_pct"].includes(h)) {
+            const num = Number(v);
+            obj[h] = isNaN(num) ? null : num;
+          } else {
+            obj[h] = v;
+          }
+        });
+        return obj;
+      });
+    }
+
+    async function loadCSVFile(file) {
+      const text = await file.text();
+      return parseCSV(text);
+    }
+
+    async function loadDefaultCSV() {
+      const res = await fetch("players_sample.csv");
+      const txt = await res.text();
+      return parseCSV(txt);
+    }
+
+    function buildFeatureCheckboxes() {
+      const container = document.getElementById("featureCheckboxes");
+      container.innerHTML = "";
+      DEFAULT_FEATURES.forEach(([key, label]) => {
+        const id = "feat_" + key;
+        const wrap = document.createElement("label");
+        wrap.className = "inline-flex items-center gap-2";
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.id = id;
+        box.checked = ["pts","ast","ts_pct"].includes(key);
+        box.className = "h-4 w-4";
+        box.dataset.key = key;
+        const span = document.createElement("span");
+        span.textContent = label + " (" + key + ")";
+        span.className = "text-sm";
+        wrap.appendChild(box);
+        wrap.appendChild(span);
+        container.appendChild(wrap);
+      });
+    }
+
+    function refreshSeasonSelect() {
+      const sel = document.getElementById("seasonSelect");
+      const current = sel.value;
+      sel.innerHTML = "<option value='all'>All</option>";
+      Array.from(seasons).sort().forEach(s => {
+        const opt = document.createElement("option");
+        opt.value = s;
+        opt.textContent = s;
+        sel.appendChild(opt);
+      });
+      if ([...seasons, "all"].includes(current)) sel.value = current;
+    }
+
+    function populatePlayerList(filtered) {
+      const dl = document.getElementById("playerList");
+      dl.innerHTML = "";
+      const names = new Set(filtered.map(r => r.player));
+      Array.from(names).sort().forEach(n => {
+        const opt = document.createElement("option");
+        opt.value = n;
+        dl.appendChild(opt);
+      });
+    }
+
+    function zscore(col) {
+      const vals = table.map(r => r[col]).filter(v => v !== null && isFinite(v));
+      const mean = vals.reduce((a,b)=>a+b,0) / (vals.length || 1);
+      const sd = Math.sqrt(vals.reduce((a,b)=>a+(b-mean)*(b-mean),0) / Math.max(1, vals.length-1));
+      return table.map(r => {
+        const v = r[col];
+        return (v === null || !isFinite(v) || sd === 0) ? 0 : (v - mean) / sd;
+      });
+    }
+
+    function cosineSim(a, b) {
+      let dot=0, na=0, nb=0;
+      for (let i=0;i<a.length;i++) {
+        const x=a[i], y=b[i];
+        dot += x*y;
+        na += x*x;
+        nb += y*y;
+      }
+      const denom = Math.sqrt(na) * Math.sqrt(nb);
+      return denom === 0 ? 0 : dot/denom;
+    }
+
+    function computePer36(r, key) {
+      // Only apply to counting stats
+      if (!["pts","ast","reb","stl","blk","tov"].includes(key)) return r[key];
+      const mpg = r.mpg;
+      if (mpg === null || mpg <= 0) return null;
+      return r[key] * (36.0 / mpg);
+    }
+
+    function getSelectedFeatures() {
+      return Array.from(document.querySelectorAll("#featureCheckboxes input[type=checkbox]:checked"))
+        .map(el => el.dataset.key);
+    }
+
+    function filterByControls() {
+      const season = document.getElementById("seasonSelect").value;
+      const minMpgOn = document.getElementById("minMpgToggle").checked;
+      const minMpg = Number(document.getElementById("minMpg").value) || 0;
+
+      let filtered = raw.slice();
+      if (season !== "all") filtered = filtered.filter(r => (r.season||"") === season);
+      if (minMpgOn) filtered = filtered.filter(r => (r.mpg ?? 0) >= minMpg);
+      return filtered;
+    }
+
+    function rebuildWorkingTable() {
+      const per36 = document.getElementById("per36").checked;
+      const filtered = filterByControls();
+
+      // Build working table with selected features
+      table = filtered.map(r => {
+        const row = {...r};
+        // Apply per36 to counting stats if toggled
+        if (per36) {
+          ["pts","ast","reb","stl","blk","tov"].forEach(k => {
+            row[k] = computePer36(r, k);
+          });
+        }
+        return row;
+      });
+
+      // Update player list for current filter
+      populatePlayerList(table);
+    }
+
+    function runSimilarity() {
+      const playerName = document.getElementById("playerInput").value.trim();
+      const k = clamp(Number(document.getElementById("kInput").value) || 10, 1, 50);
+      const feats = getSelectedFeatures();
+
+      if (!playerName) return alert("Pick a player from the list.");
+      if (feats.length === 0) return alert("Select at least one metric.");
+
+      // Rebuild working set for safety
+      rebuildWorkingTable();
+
+      // Build z-score vectors for each feature
+      const zcols = {};
+      feats.forEach(f => { zcols[f] = zscore(f); });
+
+      // Index map: player -> indices in table (some players appear multiple seasons)
+      const indices = table.map((_, i) => i);
+      const targetIdx = indices.find(i => table[i].player === playerName);
+      if (targetIdx === undefined) return alert("Selected player not in the filtered data.");
+
+      const targetVec = feats.map(f => zcols[f][targetIdx]);
+
+      // Compute similarities
+      const sims = indices
+        .filter(i => i !== targetIdx)
+        .map(i => {
+          const v = feats.map(f => zcols[f][i]);
+          return { i, sim: cosineSim(targetVec, v) };
+        })
+        .sort((a,b) => b.sim - a.sim)
+        .slice(0, k);
+
+      // UI render
+      const tbody = document.getElementById("resultsBody");
+      tbody.innerHTML = "";
+      const featStr = feats.join(", ");
+      document.getElementById("activeFeatures").textContent = "Features: " + featStr;
+      document.getElementById("resultsCard").classList.remove("hidden");
+
+      // Set meta for selected player
+      const meta = document.getElementById("playerMeta");
+      const t = table[targetIdx];
+      meta.textContent = `Selected: ${t.player} • ${t.team} • ${t.season}`;
+
+      sims.forEach((row, idx) => {
+        const r = table[row.i];
+        const tr = document.createElement("tr");
+        tr.className = idx % 2 ? "bg-white" : "bg-gray-50";
+
+        const zparts = feats.map(f => `${f}: ${pretty(zcols[f][row.i])}`).join(", ");
+
+        tr.innerHTML = `
+          <td class="px-3 py-2">${idx+1}</td>
+          <td class="px-3 py-2 font-medium">${r.player}</td>
+          <td class="px-3 py-2">${r.team}</td>
+          <td class="px-3 py-2">${r.season}</td>
+          <td class="px-3 py-2">${pretty(row.sim, 4)}</td>
+          <td class="px-3 py-2 text-xs text-gray-600">${zparts}</td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+
+    // Reset controls
+    function resetAll() {
+      document.getElementById("playerInput").value = "";
+      document.getElementById("kInput").value = 10;
+      document.getElementById("per36").checked = false;
+      document.getElementById("minMpgToggle").checked = true;
+      document.getElementById("minMpg").value = 12;
+      buildFeatureCheckboxes();
+      rebuildWorkingTable();
+      document.getElementById("resultsCard").classList.add("hidden");
+      document.getElementById("playerMeta").textContent = "";
+    }
+
+    // Init
+    (async function init() {
+      buildFeatureCheckboxes();
+      raw = await loadDefaultCSV();
+      seasons = new Set(raw.map(r => r.season).filter(Boolean));
+      refreshSeasonSelect();
+      rebuildWorkingTable();
+
+      // Events
+      document.getElementById("runBtn").addEventListener("click", runSimilarity);
+      document.getElementById("resetBtn").addEventListener("click", resetAll);
+      document.getElementById("seasonSelect").addEventListener("change", () => {
+        rebuildWorkingTable();
+      });
+      document.getElementById("minMpgToggle").addEventListener("change", rebuildWorkingTable);
+      document.getElementById("minMpg").addEventListener("input", rebuildWorkingTable);
+      document.getElementById("per36").addEventListener("change", rebuildWorkingTable);
+
+      // File loader
+      const fin = document.getElementById("fileInput");
+      fin.addEventListener("change", async (e) => {
+        const f = e.target.files?.[0];
+        if (!f) return;
+        try {
+          raw = await loadCSVFile(f);
+          seasons = new Set(raw.map(r => r.season).filter(Boolean));
+          refreshSeasonSelect();
+          rebuildWorkingTable();
+          alert("Loaded custom CSV! Now pick a player and run similarity.");
+        } catch (err) {
+          console.error(err);
+          alert("Failed to load CSV.");
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
